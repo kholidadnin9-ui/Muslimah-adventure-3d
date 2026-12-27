@@ -1,0 +1,16 @@
+/** Keyboard, mouse, sentuh (orbit, pinch, tap). Joystick virtual mengisi `joy`. */
+import { S } from "../core/store";
+import { settings } from "../core/SaveManager";
+export class InputManager {
+  joy = { x: 0, y: 0 }; keys = new Set<string>(); runBtn = false; ptr = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>(); private pinch = 0; private dragging = false; locked = false;
+  constructor(public el: HTMLElement, public cb: { orbit: (dx: number, dy: number) => void; zoom: (k: number) => void; tap: (x: number, y: number) => void; key: (k: string) => void; grab: (x: number, y: number) => boolean; drag: (x: number, y: number) => void; drop: () => void }) {
+    addEventListener("keydown", (e) => { if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") return; const k = e.key.toLowerCase(); if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k) && S.screen === "play" && !S.panel) { e.preventDefault(); (document.activeElement as HTMLElement)?.blur?.(); } if (!e.repeat) this.cb.key(k); this.keys.add(k); });
+    addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase())); addEventListener("blur", () => { this.keys.clear(); this.joy = { x: 0, y: 0 }; });
+    el.addEventListener("pointerdown", (e) => { try { el.setPointerCapture(e.pointerId); } catch { /* pointer sintetis */ } this.ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() }); if (this.ptr.size === 1) this.dragging = this.cb.grab(e.clientX, e.clientY); else if (this.dragging) { this.dragging = false; this.cb.drop(); } this.pinch = 0; });
+    el.addEventListener("pointermove", (e) => { const p = this.ptr.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; if (this.ptr.size === 2) { const [a, b] = [...this.ptr.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (this.pinch) this.cb.zoom(this.pinch / d); this.pinch = d; return; } if (this.dragging) this.cb.drag(e.clientX, e.clientY); else this.cb.orbit(dx * settings.sens, dy * settings.sens * (settings.invert ? -1 : 1)); });
+    const up = (e: PointerEvent) => { const p = this.ptr.get(e.pointerId); if (!p) return; const multi = this.ptr.size > 1; this.ptr.delete(e.pointerId); if (this.dragging) { this.dragging = false; this.cb.drop(); } if (e.type === "pointerup" && !multi && performance.now() - p.t < 350 && Math.hypot(p.x - p.sx, p.y - p.sy) < 10) this.cb.tap(p.x, p.y); };
+    el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up); el.addEventListener("wheel", (e) => { e.preventDefault(); this.cb.zoom(1 + Math.sign(e.deltaY) * 0.09); }, { passive: false }); el.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+  get move() { if (this.locked) return { x: 0, y: 0 }; const k = this.keys; let x = (k.has("d") || k.has("arrowright") ? 1 : 0) - (k.has("a") || k.has("arrowleft") ? 1 : 0), y = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0); if (!x && !y) { x = this.joy.x; y = this.joy.y; } const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y }; }
+  get run() { return this.keys.has("shift") || this.runBtn; }
+}
